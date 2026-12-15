@@ -139,7 +139,7 @@ test('tencent 普通弹幕流程不请求 getinfo', async () => {
   const comments = await withMockFetch(fetchImpl, () => source.getEpisodeDanmu(PLAYER_URL));
 
   assert.deepEqual(comments, []);
-  assert.equal(calls.page, 1);
+  assert.equal(calls.page, 0);
   assert.equal(calls.base, 1);
   assert.equal(calls.segment, 1);
   assert.equal(calls.getinfo, 0);
@@ -481,4 +481,34 @@ test('tencent buildEpisodeTitle 剥离剧名与版本标注', () => {
   assert.equal(source.buildEpisodeTitle({ playTitle: '孤独的美食家 第01话' }, '假面骑士加布'), '孤独的美食家 第1话');
   // 未传剧名时只按集标题组装
   assert.equal(source.buildEpisodeTitle({ playTitle: '假面骑士加布[日语版] 第01话' }), '假面骑士加布[日语版] 第1话');
+});
+
+test('tencent 分片列表接口失败时快速重试并恢复', async () => {
+  const source = new TencentSource();
+  let baseAttempts = 0;
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url === BASE_URL) {
+      baseAttempts++;
+      if (baseAttempts === 1) {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      return mockResponse({
+        segment_index: {
+          0: { segment_start: '0', segment_name: 't/v1/0/30000' },
+        },
+      });
+    }
+    if (url === SEGMENT_URL) {
+      return mockResponse({ barrage_list: [{ content: '重试恢复' }] });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+
+  const comments = await withMockFetch(fetchImpl, () => source.getEpisodeDanmu(PLAYER_URL));
+  assert.equal(baseAttempts, 2);
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].content, '重试恢复');
 });
